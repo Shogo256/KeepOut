@@ -1090,7 +1090,23 @@ def test_a_counterexample_of_several_arguments_is_cached_as_a_call(tmp_path: Pat
     assert "Instant Regression Detected" in again.output
 
 
-_ENUM = "import enum\nclass Plan(enum.Enum):\n    BASIC = 1\n    PRO = 2\n"
+
+def test_a_counterexample_keepout_json_cannot_hold_is_not_cached_as_null(tmp_path: Path):
+    """bytes have no JSON form. Such a counterexample was stored as null and
+    replayed as f(None) on every later check -- a call nobody had found."""
+    runner, db = _init_then_edit(
+        tmp_path,
+        "# [LOCK: pbt]\ndef size(b: bytes) -> int:\n    return len(b)\n# [/LOCK]\n",
+        "# [LOCK: pbt]\ndef size(b: bytes) -> int:\n    return len(b) + (b == b'\\xff')\n# [/LOCK]\n",
+    )
+    result = runner.invoke(cli, ["check", str(tmp_path)])
+    assert result.exit_code != 0
+    assert "LOGIC VIOLATION" in result.output
+    cached = json.loads(db.read_text(encoding="utf-8"))["locks"]["main.py#lock_0"]["cached_counterexamples"]
+    assert cached == []
+
+
+_ENUM ="import enum\nclass Plan(enum.Enum):\n    BASIC = 1\n    PRO = 2\n"
 _POINT = "from dataclasses import dataclass\n@dataclass\nclass Pt:\n    x: int\n    y: int\n"
 _ERROR = "class Bad(Exception):\n    pass\n"
 
@@ -1297,3 +1313,22 @@ def test_a_logic_lock_on_go_passes_a_rename_on_structure_alone(tmp_path: Path):
     changed = runner.invoke(cli, ["check", str(tmp_path)])
     assert changed.exit_code != 0
     assert "UNVERIFIABLE" in changed.output
+
+
+# =====================================================================
+# 15. The Python AST hash is the same on every Python version
+# =====================================================================
+
+@pytest.mark.parametrize("source, digest", [
+    ("def f(x, y=2, *a, k=1, **kw):\n    return max(x, y) + k\n",
+     "4d02b0c5ff55b5e50ce04299bbc79e34e2a011a0cdd33caed2f0253d42890757"),
+    ("class C(Base):\n    rate = 3\n    def m(self, v):\n        return [i * v for i in range(self.rate) if i]\n",
+     "77595301e51875fda6d2006bc6bbcb97bfb5b791565dd8a8ccaa46479b48eb22"),
+    ("def f(name, n):\n    return f\"{name!r:>10} has {n:,} items\" if n is not None else None\n",
+     "d3406399b46a7982d82de3a238104073a04a05469da9ef75c2c640787c716f72"),
+])
+def test_the_python_ast_hash_does_not_depend_on_the_python_version(source: str, digest: str):
+    """ast.dump writes the same tree differently on 3.11, 3.12 and 3.13+, so
+    a keepout.json recorded on one Python failed every Python ast lock on
+    another. These digests must come out the same on every supported Python."""
+    assert compute_ast_hash(source, "py") == digest

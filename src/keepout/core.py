@@ -243,7 +243,10 @@ DEFAULT_DB_NAME = "keepout.json"
 # 2.0.0 are not comparable with these.
 # 2.2.0: Go, JavaScript, TypeScript and Rust regions get a tree-sitter
 # structural hash (keepout.tsast) instead of the token hash.
-VERSION = "2.2.0"
+# 2.3.0: the Python AST hash no longer depends on the Python version (see
+# _stable_dump). Records written by 2.2.0 on Python 3.13+ hash the same; on
+# 3.10-3.12 they do not.
+VERSION = "2.3.0"
 
 KNOWN_MODES = {"strict", "ast", "default", "pbt", "logic"}
 MODE_ALIASES = {"default": "ast", "logic": "pbt"}
@@ -479,13 +482,36 @@ def _mojo_to_python(code: str) -> str:
     return re.sub(r'\b([a-zA-Z0-9_]+)\s*:\s*(?:Int|Float|String|Bool|[A-Z][a-zA-Z0-9_]*)\b', r'\1', code)
 
 
+def _stable_dump(node: Any) -> str:
+    """ast.dump, written the same on every Python keepout supports.
+
+    ast.dump is not: 3.12 added type_params to every function and class, and
+    3.13 stopped writing empty lists, so the same region hashed three ways on
+    3.11, 3.12 and 3.13+, and a keepout.json recorded on one failed every
+    Python ast lock on another. Fields that are None or empty are left out
+    here -- except a Constant's value, where None is the literal.
+    """
+    if isinstance(node, ast.AST):
+        parts = []
+        for name in node._fields:
+            value = getattr(node, name, None)
+            literal = name == "value" and isinstance(node, (ast.Constant, ast.MatchSingleton))
+            if (value is None or (isinstance(value, list) and not value)) and not literal:
+                continue
+            parts.append(f"{name}={_stable_dump(value)}")
+        return f"{type(node).__name__}({', '.join(parts)})"
+    if isinstance(node, list):
+        return f"[{', '.join(_stable_dump(item) for item in node)}]"
+    return repr(node)
+
+
 def _normalized_ast_digest(source: str) -> Optional[str]:
     try:
         tree = ast.parse(_dedent_region(source))
     except (SyntaxError, ValueError):
         return None
     AstVariableNormalizer().visit(tree)
-    return hashlib.sha256(ast.dump(tree).encode("utf-8")).hexdigest()
+    return hashlib.sha256(_stable_dump(tree).encode("utf-8")).hexdigest()
 
 
 def python_ast_hash(content: str, lang: str) -> Optional[str]:
@@ -904,15 +930,20 @@ def _format_call(name: str, args: tuple, kwargs: dict) -> str:
     return _short(f"{name}({', '.join(parts)})", 300)
 
 
+_NOT_JSON = object()
+
+
 def _cache_entry(name: str, args: tuple, kwargs: dict, single: bool) -> Any:
     """What keepout.json stores for a counterexample: the bare value for a
-    one-argument function (the format before 0.3.0), otherwise the call."""
+    one-argument function (the format before 0.3.0), otherwise the call.
+    _NOT_JSON when it cannot be stored: returning None for that cached a
+    null, which then replayed as f(None) -- a call nobody had found."""
     entry = args[0] if single and len(args) == 1 and not kwargs else {"function": name, "args": list(args), "kwargs": kwargs}
     try:
         json.dumps(entry)
         return entry
     except (TypeError, ValueError):
-        return None
+        return _NOT_JSON
 
 
 def _cached_calls(cached: List[Any], name: str, single: bool) -> List[Tuple[tuple, dict]]:
@@ -1067,12 +1098,11 @@ def _compare_regions(
                 if out_a[0] == out_b[0] != "timeout" and expected == actual:
                     lines.append(f"  Arguments after the call (Original): {_short(repr(out_a[3]))}")
                     lines.append(f"  Arguments after the call (Modified): {_short(repr(out_b[3]))}")
-                return _result("pbt_fail", "\n".join(lines), {
-                    "function": name,
-                    "input": _cache_entry(name, args, kwargs, single),
-                    "output_a": expected,
-                    "output_b": actual,
-                })
+                counterexample = {"function": name, "output_a": expected, "output_b": actual}
+                entry = _cache_entry(name, args, kwargs, single)
+                if entry is not _NOT_JSON:
+                    counterexample["input"] = entry
+                return _result("pbt_fail", "\n".join(lines), counterexample)
 
     # A function the original never returned from was never really observed.
     # That is only acceptable when nothing it depends on in the region changed.
