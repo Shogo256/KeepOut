@@ -1010,6 +1010,26 @@ def test_an_unlock_reason_already_in_the_baseline_does_not_unlock_the_next_chang
     assert "UNLOCKED" in fresh.output
 
 
+
+@needs_git
+@pytest.mark.parametrize("path", [".github/workflows/ci.yml", "vendor/lib/settings.yaml", "build/deploy.sh"])
+def test_locks_under_dot_and_vendor_directories_are_compared_with_git(tmp_path: Path, path: str):
+    """--base and --staged read a tree exported from git, and the walk over
+    it skipped .github/, vendor/ and build/. The base side then had no such
+    lock, so a change to one passed as a new lock, in CI and in the hook."""
+    repo, env = _repo(tmp_path, {"README.md": "readme\n"}, init=False)
+    _commit(repo, env, {path: '# [LOCK: strict name="cfg"]\non: push\n# [/LOCK]\n'}, "lock")
+    (repo / path).write_text('# [LOCK: strict name="cfg"]\non: pull_request\n# [/LOCK]\n', encoding="utf-8")
+    runner = CliRunner()
+    base = runner.invoke(cli, ["check", "--base", "HEAD", str(repo)])
+    assert base.exit_code != 0
+    assert "LOCK VIOLATION" in base.output
+
+    subprocess.run(["git", "add", "-A"], cwd=repo, env=env, check=True)
+    staged = runner.invoke(cli, ["check", "--staged", "--base", "HEAD", str(repo)])
+    assert staged.exit_code != 0
+    assert "LOCK VIOLATION" in staged.output
+
 # =====================================================================
 # 12. PBT arguments come from the parameters' types
 # =====================================================================

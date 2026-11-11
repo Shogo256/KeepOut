@@ -71,9 +71,13 @@ def find_source_files(root_dir: Path, use_git: bool = True) -> List[Path]:
     """Files under root_dir that can hold locks.
 
     In a git work tree: the tracked files plus untracked ones .gitignore does
-    not exclude, so generated code and dependencies are not read. Elsewhere
-    (or with use_git=False, for a tree exported from git): a directory walk
-    that skips IGNORED_DIRS.
+    not exclude, so generated code and dependencies are not read. Outside
+    git: a directory walk that skips IGNORED_DIRS and dot-directories.
+
+    use_git=False is for a tree exported from git (--staged, --base). It
+    holds only what git tracks, so every file in it is read. Walking it with
+    the skips left out locks under .github/, vendor/ or build/: the base
+    side never had them, so a change to one passed as a new lock.
     """
     if use_git:
         try:
@@ -87,7 +91,8 @@ def find_source_files(root_dir: Path, use_git: bool = True) -> List[Path]:
             pass
     source_files: List[Path] = []
     for root, dirs, files in os.walk(root_dir):
-        dirs[:] = [d for d in dirs if d not in IGNORED_DIRS and not d.startswith(".")]
+        if use_git:
+            dirs[:] = [d for d in dirs if d not in IGNORED_DIRS and not d.startswith(".")]
         for file in files:
             if is_lockable(file):
                 source_files.append(Path(root) / file)
