@@ -738,6 +738,7 @@ def test_install_hook_works_in_a_linked_worktree(tmp_path: Path):
         ("rm -rf /tmp/build", "rm -rf / tmp/build", "sh"),
         ("cd /srv/app\nrm -rf cache", "cd /srv/app rm -rf cache", "sh"),
         ("mov r0, #5", "mov r0, #6", "s"),
+        ("cat <<EOF > conf\n# port 80\nEOF\n", "cat <<EOF > conf\n# port 8080\nEOF\n", "sh"),
         (
             "    x = load()\n    if ok:\n        a()\n    commit(x)",
             "    x = load()\n    if ok:\n        a()\n        commit(x)",
@@ -747,7 +748,7 @@ def test_install_hook_works_in_a_linked_worktree(tmp_path: Path):
     ],
     ids=[
         "c-define", "c-if-0", "c-empty-if", "c-macro-swallows-line", "js-url-in-string",
-        "js-private-field", "rust-cfg-attribute", "sh-space", "sh-newline", "asm-immediate",
+        "js-private-field", "rust-cfg-attribute", "sh-space", "sh-newline", "asm-immediate", "sh-heredoc",
         "py-indented-region", "py-ragged-region",
     ],
 )
@@ -767,9 +768,10 @@ def test_the_fallback_hash_keeps_what_the_language_gives_meaning(original: str, 
         ('char *u = "http://a";  int y=1;', 'char *u = "http://a";\nint y = 1; // note', "c"),
         ("rm -rf /tmp/build\necho done", "# clean\nrm -rf /tmp/build\n\necho done  # ok", "sh"),
         ("(foo a b)", "(foo a   ; why\n b)", "lisp"),
+        ("cat <<EOF\nx\nEOF\necho y\n", "# note\ncat <<EOF\nx\nEOF\necho y  # ok\n", "sh"),
         ("    x = load()\n    if ok:\n        a()", "    x = load()  # get\n\n    if ok:\n        # yes\n        a()", "py"),
     ],
-    ids=["c", "c-url", "sh", "lisp", "py-indented-region"],
+    ids=["c", "c-url", "sh", "lisp", "sh-around-heredoc", "py-indented-region"],
 )
 def test_the_fallback_hash_still_ignores_comments_and_formatting(original: str, modified: str, lang: str):
     assert compute_ast_hash(original, lang) == compute_ast_hash(modified, lang)
@@ -1199,9 +1201,11 @@ def test_classes_the_region_defines_compare_by_name_and_content(original: str, m
         ("RUN rm -rf /tmp/build\n", "RUN rm -rf / tmp/build\n", "dockerfile"),
         ("RUN echo #a\n", "RUN echo #b\n", "dockerfile"),
         ("deploy:\n\t./deploy.sh --dry-run\n", "deploy:\n\t./deploy.sh\n", "make"),
+        ("cfg: |\n  # allow all\n  x\n", "cfg: |\n  # deny all\n  x\n", "yaml"),
+        ("RUN <<EOF\n# keep\napt-get install x\nEOF\n", "RUN <<EOF\n# drop\napt-get install x\nEOF\n", "dockerfile"),
     ],
     ids=["yaml-nesting", "yaml-mapping-space", "yaml-hash-in-value", "toml", "terraform", "sql",
-         "dockerfile-space", "dockerfile-hash-mid-line", "make"],
+         "dockerfile-space", "dockerfile-hash-mid-line", "make", "yaml-block-scalar", "dockerfile-heredoc"],
 )
 def test_configuration_changes_are_changes(original: str, modified: str, lang: str):
     assert compute_ast_hash(original, lang) != compute_ast_hash(modified, lang)
@@ -1216,8 +1220,9 @@ def test_configuration_changes_are_changes(original: str, modified: str, lang: s
         ("SELECT 1;\n", "-- check\nSELECT /* one */ 1;\n", "sql"),
         ("FROM python:3.12\nRUN make\n", "# base image\nFROM python:3.12\n\n  # build\nRUN make\n", "dockerfile"),
         ("deploy:\n\t./deploy.sh\n", "# ship it\ndeploy:\n\t./deploy.sh  # go\n", "make"),
+        ("a: |\n  x\nb: 1\n", "a: |\n  x\n# note\nb: 1  # why\n", "yaml"),
     ],
-    ids=["yaml", "toml", "terraform", "sql", "dockerfile", "make"],
+    ids=["yaml", "toml", "terraform", "sql", "dockerfile", "make", "yaml-around-block-scalar"],
 )
 def test_configuration_comments_are_not_changes(original: str, modified: str, lang: str):
     assert compute_ast_hash(original, lang) == compute_ast_hash(modified, lang)

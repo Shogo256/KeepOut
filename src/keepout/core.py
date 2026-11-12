@@ -245,7 +245,8 @@ DEFAULT_DB_NAME = "keepout.json"
 # structural hash (keepout.tsast) instead of the token hash.
 # 2.3.0: the Python AST hash no longer depends on the Python version (see
 # _stable_dump). Records written by 2.2.0 on Python 3.13+ hash the same; on
-# 3.10-3.12 they do not.
+# 3.10-3.12 they do not. Heredoc bodies (shell, Dockerfile) and YAML block
+# scalars are kept whole, '#' lines included.
 VERSION = "2.3.0"
 
 KNOWN_MODES = {"strict", "ast", "default", "pbt", "logic"}
@@ -536,6 +537,8 @@ class _TokenRules:
     spaces: bool = False  # whitespace between tokens on a line matters (shell)
     indentation: bool = False  # leading whitespace matters (Python-like)
     line_start_comments: Tuple[str, ...] = ()  # comments only as the first thing on a line (Dockerfile)
+    heredocs: bool = False  # `<<EOF` to the line `EOF` is one string (shell, Dockerfile)
+    block_scalars: bool = False  # `key: |` and the lines indented under it are one string (YAML)
 
 
 _C_LIKE = _TokenRules(newlines="directives")
@@ -549,8 +552,8 @@ _TOKEN_RULES: Dict[str, _TokenRules] = {
     **{ext: _C_LIKE for ext in ("c", "cpp", "cc", "cxx", "h", "hpp", "rs", "java", "sol", "v", "sv", "sac")},
     **{ext: _C_LIKE_BACKTICK for ext in ("js", "ts", "jsx", "tsx", "go")},
     **{ext: _PYTHON_LIKE for ext in ("py", "python", "mojo", "🔥")},
-    "sh": _TokenRules(line_comments=("#",), block_comments=(), newlines="always", spaces=True),
-    "bash": _TokenRules(line_comments=("#",), block_comments=(), newlines="always", spaces=True),
+    "sh": _TokenRules(line_comments=("#",), block_comments=(), newlines="always", spaces=True, heredocs=True),
+    "bash": _TokenRules(line_comments=("#",), block_comments=(), newlines="always", spaces=True, heredocs=True),
     **{ext: _TokenRules(line_comments=(";",), block_comments=(("#|", "|#"),), quotes=('"',))
        for ext in ("scm", "ss", "lisp", "clj")},
     **{ext: _TokenRules(line_comments=(";",), block_comments=(), quotes=('"',), newlines="always")
@@ -561,8 +564,10 @@ _TOKEN_RULES: Dict[str, _TokenRules] = {
     **{ext: _C_LIKE for ext in ("cs", "proto")},
     **{ext: _TokenRules(quotes=('"""', '"', "'"), newlines="directives") for ext in ("kt", "kts", "swift", "scala")},
     # YAML: `key: v` is a mapping and `key:v` a string, and nesting is
-    # indentation, so both kinds of whitespace count.
-    **{ext: _TokenRules(line_comments=("#",), block_comments=(), newlines="always", spaces=True, indentation=True)
+    # indentation, so both kinds of whitespace count. A '#' line inside a
+    # block scalar is part of the string, not a comment.
+    **{ext: _TokenRules(line_comments=("#",), block_comments=(), newlines="always", spaces=True, indentation=True,
+                        block_scalars=True)
        for ext in ("yaml", "yml")},
     "toml": _TokenRules(line_comments=("#",), block_comments=(), quotes=('"""', "'''", '"', "'"), newlines="always"),
     **{ext: _TokenRules(line_comments=("#", "//"), newlines="always") for ext in ("tf", "tfvars", "hcl")},
@@ -572,7 +577,7 @@ _TOKEN_RULES: Dict[str, _TokenRules] = {
     # Dockerfile: '#' is a comment only at the start of a line; `RUN echo #x`
     # passes "#x" on.
     "dockerfile": _TokenRules(line_comments=(), line_start_comments=("#",), block_comments=(),
-                              newlines="always", spaces=True),
+                              newlines="always", spaces=True, heredocs=True),
 }
 
 
@@ -582,6 +587,16 @@ def _token_scanner(rules: _TokenRules) -> "re.Pattern[str]":
     for marker in rules.line_start_comments:
         parts.append(rf"(?P<line{len(parts)}>(?<![^\n])[ \t]*{re.escape(marker)}[^\n]*)")
     parts.append(r"(?P<ws>[^\S\n]+)")
+    # The bodies below are data: read line by line, a '#' line in them was
+    # dropped as a comment, and a change to it passed.
+    if rules.heredocs:
+        # From `<<EOF` (or <<-, <<'EOF') to the line holding only EOF.
+        parts.append(r"(?P<heredoc>(?<!<)<<-?(?!<)[ \t]*(?P<hq>['\"]?)(?P<hw>[A-Za-z_]\w*)(?P=hq)[^\n]*\n"
+                     r"(?:.*?\n)??[ \t]*(?P=hw)(?=[ \t]*(?:\n|\Z)))")
+    if rules.block_scalars:
+        # `|` or `>` ending a line, and every line indented under it.
+        parts.append(r"(?P<scalar>(?<=[ \t])[|>][-+0-9]*[ \t]*(?:#[^\n]*)?(?:\n[ \t]*(?=\n))*"
+                     r"\n(?P<indent>[ \t]+)[^\n]*(?:\n(?:[ \t]*\n)*(?P=indent)[^\n]*)*)")
     for open_, close in rules.block_comments:
         parts.append(rf"(?P<block{len(parts)}>{re.escape(open_)}.*?{re.escape(close)})")
     for marker in rules.line_comments:
