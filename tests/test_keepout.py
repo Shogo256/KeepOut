@@ -689,6 +689,30 @@ def test_install_hook_replaces_an_old_block_and_goes_before_existing_hooks(tmp_p
     assert "run-linters" in text
 
 
+@needs_git
+def test_install_hook_works_in_a_linked_worktree(tmp_path: Path):
+    """In a `git worktree` checkout .git is a file, and install-hook refused
+    it as not a repository root. The hook goes where git looks for it -- the
+    main repository's hooks, which its worktrees share -- and blocks there."""
+    env = _git_env(tmp_path, with_keepout=True)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], env=env, check=True)
+    (repo / "main.py").write_text(STRICT_SRC, encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=repo, env=env, check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], cwd=repo, env=env, check=True)
+    worktree = tmp_path / "wt"
+    subprocess.run(["git", "worktree", "add", "-q", str(worktree)], cwd=repo, env=env, check=True)
+
+    assert CliRunner().invoke(cli, ["install-hook", str(worktree)]).exit_code == 0
+    assert "check --staged" in (repo / ".git" / "hooks" / "pre-commit").read_text(encoding="utf-8")
+
+    (worktree / "main.py").write_text(STRICT_MOD, encoding="utf-8")
+    subprocess.run(["git", "add", "main.py"], cwd=worktree, env=env, check=True)
+    commit = subprocess.run(["git", "commit", "-qm", "edit"], cwd=worktree, env=env, capture_output=True, text=True)
+    assert commit.returncode != 0
+
+
 # =====================================================================
 # 9. Regions that are not whole Python modules
 # =====================================================================

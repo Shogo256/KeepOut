@@ -567,13 +567,12 @@ _HOOK_BLOCK_PATTERN = re.compile(
 def install_hook_cmd(target_dir: Path):
     """Install KeepOut pre-commit hook into .git/hooks."""
     root_dir = target_dir.resolve()
-    git_dir = root_dir / ".git"
+    hooks_dir = _hooks_dir(root_dir)
 
-    if not git_dir.exists() or not git_dir.is_dir():
+    if hooks_dir is None:
         click.echo(f"🚨 Error: {root_dir} is not a git repository root (.git directory missing).", err=True)
         sys.exit(1)
 
-    hooks_dir = git_dir / "hooks"
     hooks_dir.mkdir(parents=True, exist_ok=True)
     hook_file = hooks_dir / "pre-commit"
 
@@ -616,6 +615,24 @@ def install_hook_cmd(target_dir: Path):
             f"Add the KeepOut block to the pre-commit hook there.",
             err=True,
         )
+
+
+def _hooks_dir(root_dir: Path) -> Optional[Path]:
+    """The hooks directory of the repository root_dir is the root of, or None.
+
+    In a linked worktree or a submodule .git is a file, and the hooks live in
+    the repository it points to; requiring a .git directory refused both.
+    """
+    git_entry = root_dir / ".git"
+    if git_entry.is_dir():
+        return git_entry / "hooks"
+    if not git_entry.is_file() or not _git_available():
+        return None
+    try:
+        common_dir = _git(root_dir, "rev-parse", "--git-common-dir").decode().strip()
+    except subprocess.CalledProcessError:
+        return None
+    return (root_dir / common_dir).resolve() / "hooks"
 
 
 def _git_available() -> bool:
