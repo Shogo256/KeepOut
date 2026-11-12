@@ -788,17 +788,22 @@ def test_the_fallback_hash_still_ignores_comments_and_formatting(original: str, 
         ('let s = r#"\nx // a\n"#;\n', 'let s = r#"\nx // b\n"#;\n', "rs"),
         ("python -c '\nimport os\n# a\n'\n", "python -c '\nimport os\n# b\n'\n", "sh"),
         ("SELECT 'x\n-- a\n';\n", "SELECT 'x\n-- b\n';\n", "sql"),
+        ('(defun f ()\n  "Doc\n; a\n"\n  1)\n', '(defun f ()\n  "Doc\n; b\n"\n  1)\n', "lisp"),
+        ("user_data = <<EOT\n#!/bin/sh\n# a\nEOT\n", "user_data = <<EOT\n#!/bin/sh\n# b\nEOT\n", "tf"),
     ],
-    ids=["cpp-raw", "cpp-raw-delimiter", "java-text-block", "cs-verbatim", "rust-raw", "sh-quote", "sql-string"],
+    ids=["cpp-raw", "cpp-raw-delimiter", "java-text-block", "cs-verbatim", "rust-raw", "sh-quote", "sql-string",
+         "lisp-docstring", "terraform-heredoc"],
 )
 def test_strings_that_span_lines_are_strings(original: str, modified: str, lang: str):
     """The token rules knew one-line quotes only. Inside a string that spans
     lines -- a C++ raw string, a Java text block, a C# verbatim string, a
-    Rust raw string, a shell or SQL quote -- a `//`, `#` or `--` line was
-    dropped as a comment, and a change to it passed."""
+    Rust raw string, a shell, SQL or Lisp quote, a Terraform heredoc -- a
+    `//`, `#`, `--` or `;` line was dropped as a comment, and a change to it
+    passed."""
     from keepout.core import _token_fallback_digest
     assert _token_fallback_digest(original, lang) != _token_fallback_digest(modified, lang)
-    commented = original.rstrip("\n") + {"sh": "  # note", "sql": " -- note"}.get(lang, " // note") + "\n"
+    comment = {"sh": "  # note", "sql": " -- note", "lisp": " ; note", "tf": "\n# note"}.get(lang, " // note")
+    commented = original.rstrip("\n") + comment + "\n"
     assert _token_fallback_digest(original, lang) == _token_fallback_digest(commented, lang)
 
 # =====================================================================

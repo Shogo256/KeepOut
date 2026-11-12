@@ -247,7 +247,8 @@ DEFAULT_DB_NAME = "keepout.json"
 # _stable_dump). Records written by 2.2.0 on Python 3.13+ hash the same; on
 # 3.10-3.12 they do not. Heredoc bodies (shell, Dockerfile), YAML block
 # scalars and strings that span lines (C++ raw, Java text blocks, C#
-# verbatim, Rust raw, shell and SQL quotes) are kept whole.
+# verbatim, Rust raw, shell, SQL and Lisp quotes, Terraform heredocs) are
+# kept whole.
 VERSION = "2.3.0"
 
 KNOWN_MODES = {"strict", "ast", "default", "pbt", "logic"}
@@ -538,9 +539,9 @@ class _TokenRules:
     spaces: bool = False  # whitespace between tokens on a line matters (shell)
     indentation: bool = False  # leading whitespace matters (Python-like)
     line_start_comments: Tuple[str, ...] = ()  # comments only as the first thing on a line (Dockerfile)
-    heredocs: bool = False  # `<<EOF` to the line `EOF` is one string (shell, Dockerfile)
+    heredocs: bool = False  # `<<EOF` to the line `EOF` is one string (shell, Dockerfile, Terraform)
     block_scalars: bool = False  # `key: |` and the lines indented under it are one string (YAML)
-    multiline_quotes: bool = False  # '...' and "..." may span lines (shell, SQL)
+    multiline_quotes: bool = False  # '...' and "..." may span lines (shell, SQL, Lisp)
     raw_strings: Tuple[str, ...] = ()  # patterns of the language's other string literals
 
 
@@ -569,7 +570,7 @@ _TOKEN_RULES: Dict[str, _TokenRules] = {
     **{ext: _TokenRules(line_comments=("#",), block_comments=(), newlines="always", spaces=True, heredocs=True,
                         multiline_quotes=True)
        for ext in ("sh", "bash")},
-    **{ext: _TokenRules(line_comments=(";",), block_comments=(("#|", "|#"),), quotes=('"',))
+    **{ext: _TokenRules(line_comments=(";",), block_comments=(("#|", "|#"),), quotes=('"',), multiline_quotes=True)
        for ext in ("scm", "ss", "lisp", "clj")},
     **{ext: _TokenRules(line_comments=(";",), block_comments=(), quotes=('"',), newlines="always")
        for ext in ("ll", "llvm")},
@@ -584,7 +585,7 @@ _TOKEN_RULES: Dict[str, _TokenRules] = {
                         block_scalars=True)
        for ext in ("yaml", "yml")},
     "toml": _TokenRules(line_comments=("#",), block_comments=(), quotes=('"""', "'''", '"', "'"), newlines="always"),
-    **{ext: _TokenRules(line_comments=("#", "//"), newlines="always") for ext in ("tf", "tfvars", "hcl")},
+    **{ext: _TokenRules(line_comments=("#", "//"), newlines="always", heredocs=True) for ext in ("tf", "tfvars", "hcl")},
     "sql": _TokenRules(line_comments=("--",), multiline_quotes=True),
     # Make: a recipe line must start with a tab, and recipes are shell.
     "make": _TokenRules(line_comments=("#",), block_comments=(), newlines="always", spaces=True, indentation=True),
