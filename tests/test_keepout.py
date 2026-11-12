@@ -1240,6 +1240,24 @@ def test_locks_in_configuration_files_are_found(tmp_path: Path, name: str, text:
     assert f"{name}#" in result.output
 
 
+
+def _own_line_comments():
+    from keepout.cli import SUPPORTED_EXTENSIONS
+    from keepout.core import _TOKEN_RULES, language_of
+    for ext in sorted(SUPPORTED_EXTENSIONS):
+        rules = _TOKEN_RULES[language_of(Path("f" + ext))]
+        for marker in rules.line_comments + rules.line_start_comments:
+            yield ext, marker
+
+
+@pytest.mark.parametrize("ext, marker", list(_own_line_comments()))
+def test_every_file_type_keepout_reads_can_hold_a_lock_in_its_own_comments(tmp_path: Path, ext: str, marker: str):
+    """.ijs was read, but NB. -- J's only comment -- did not open a
+    directive, so a lock written there was silently ignored."""
+    path = tmp_path / ("f" + ext)
+    path.write_text(f'{marker} [LOCK: strict name="x"]\nbody\n{marker} [/LOCK]\n', encoding="utf-8")
+    assert [b.lock_id for b in parse_file_locks(path)] == ["x"]
+
 @needs_git
 def test_files_gitignore_excludes_are_not_scanned(tmp_path: Path):
     repo, env = _repo(tmp_path, {".gitignore": "generated/\n"}, init=False)

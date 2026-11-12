@@ -92,7 +92,7 @@ keepout install-hook
 
 ## 📜 Directive Syntax Protocol
 
-Directives must start a comment line (`#`, `//`, `/*`, `;`, `⍝` or `--`). The mode is one of `strict`, `ast`, `pbt` or `logic`; anything else is an error rather than a silent fallback to `ast`.
+Directives must start a comment line (`#`, `//`, `/*`, `;`, `⍝`, `--` or `NB.`). The mode is one of `strict`, `ast`, `pbt` or `logic`; anything else is an error rather than a silent fallback to `ast`.
 
 ### 📂 Files KeepOut reads
 | Kind | Files | Compared as (ast lock) |

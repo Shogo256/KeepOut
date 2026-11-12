@@ -40,7 +40,7 @@ class LockBlock:
     lock_id: str = ""
 
 
-_COMMENT_PREFIX = r'(?:#|//|/\*|;|⍝|--)'
+_COMMENT_PREFIX = r'(?:#|//|/\*|;|⍝|--|NB\.)'
 # Directives must open a comment line. Matched anywhere in a line, a string
 # such as print("# [LOCK]") opened a lock.
 LOCK_START_PATTERN = re.compile(
