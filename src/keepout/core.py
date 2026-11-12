@@ -245,8 +245,9 @@ DEFAULT_DB_NAME = "keepout.json"
 # structural hash (keepout.tsast) instead of the token hash.
 # 2.3.0: the Python AST hash no longer depends on the Python version (see
 # _stable_dump). Records written by 2.2.0 on Python 3.13+ hash the same; on
-# 3.10-3.12 they do not. Heredoc bodies (shell, Dockerfile) and YAML block
-# scalars are kept whole, '#' lines included.
+# 3.10-3.12 they do not. Heredoc bodies (shell, Dockerfile), YAML block
+# scalars and strings that span lines (C++ raw, Java text blocks, C#
+# verbatim, Rust raw, shell and SQL quotes) are kept whole.
 VERSION = "2.3.0"
 
 KNOWN_MODES = {"strict", "ast", "default", "pbt", "logic"}
@@ -539,9 +540,18 @@ class _TokenRules:
     line_start_comments: Tuple[str, ...] = ()  # comments only as the first thing on a line (Dockerfile)
     heredocs: bool = False  # `<<EOF` to the line `EOF` is one string (shell, Dockerfile)
     block_scalars: bool = False  # `key: |` and the lines indented under it are one string (YAML)
+    multiline_quotes: bool = False  # '...' and "..." may span lines (shell, SQL)
+    raw_strings: Tuple[str, ...] = ()  # patterns of the language's other string literals
 
+
+# String literals that span lines and that the quotes above do not describe.
+# Read as code, a `//` or `#` line inside one was dropped as a comment.
+_CPP_RAW_STRING = r'(?:u8|[uUL])?R"(?P<cppd>[^()\\\s"]{0,16})\(.*?\)(?P=cppd)"'
+_CS_VERBATIM_STRING = r'(?:\$@|@\$?)"(?:[^"]|"")*"'
+_RUST_RAW_STRING = r'b?r(?P<rsh>#*)".*?"(?P=rsh)'
 
 _C_LIKE = _TokenRules(newlines="directives")
+_CPP_LIKE = _TokenRules(newlines="directives", raw_strings=(_CPP_RAW_STRING,))
 _C_LIKE_BACKTICK = _TokenRules(quotes=('"', "'", "`"), newlines="directives")
 _PYTHON_LIKE = _TokenRules(line_comments=("#",), block_comments=(), quotes=('"""', "'''", '"', "'"),
                            newlines="always", indentation=True)
@@ -549,11 +559,16 @@ _PYTHON_LIKE = _TokenRules(line_comments=("#",), block_comments=(), quotes=('"""
 # everything from '#' in every language: C preprocessor lines, Rust
 # attributes, JS private fields and ARM immediates all hashed as nothing.
 _TOKEN_RULES: Dict[str, _TokenRules] = {
-    **{ext: _C_LIKE for ext in ("c", "cpp", "cc", "cxx", "h", "hpp", "rs", "java", "sol", "v", "sv", "sac")},
+    **{ext: _C_LIKE for ext in ("c", "sol", "v", "sv", "sac", "proto")},
+    **{ext: _CPP_LIKE for ext in ("cpp", "cc", "cxx", "h", "hpp")},
+    "rs": _TokenRules(newlines="directives", raw_strings=(_RUST_RAW_STRING,)),
+    "java": _TokenRules(quotes=('"""', '"', "'"), newlines="directives"),
+    "cs": _TokenRules(quotes=('"""', '"', "'"), newlines="directives", raw_strings=(_CS_VERBATIM_STRING,)),
     **{ext: _C_LIKE_BACKTICK for ext in ("js", "ts", "jsx", "tsx", "go")},
     **{ext: _PYTHON_LIKE for ext in ("py", "python", "mojo", "🔥")},
-    "sh": _TokenRules(line_comments=("#",), block_comments=(), newlines="always", spaces=True, heredocs=True),
-    "bash": _TokenRules(line_comments=("#",), block_comments=(), newlines="always", spaces=True, heredocs=True),
+    **{ext: _TokenRules(line_comments=("#",), block_comments=(), newlines="always", spaces=True, heredocs=True,
+                        multiline_quotes=True)
+       for ext in ("sh", "bash")},
     **{ext: _TokenRules(line_comments=(";",), block_comments=(("#|", "|#"),), quotes=('"',))
        for ext in ("scm", "ss", "lisp", "clj")},
     **{ext: _TokenRules(line_comments=(";",), block_comments=(), quotes=('"',), newlines="always")
@@ -561,7 +576,6 @@ _TOKEN_RULES: Dict[str, _TokenRules] = {
     **{ext: _TokenRules(line_comments=(";", "//"), newlines="always") for ext in ("s", "asm")},
     "apl": _TokenRules(line_comments=("⍝",), block_comments=(), quotes=("'",), newlines="always"),
     "ijs": _TokenRules(line_comments=("NB.",), block_comments=(), quotes=("'",), newlines="always"),
-    **{ext: _C_LIKE for ext in ("cs", "proto")},
     **{ext: _TokenRules(quotes=('"""', '"', "'"), newlines="directives") for ext in ("kt", "kts", "swift", "scala")},
     # YAML: `key: v` is a mapping and `key:v` a string, and nesting is
     # indentation, so both kinds of whitespace count. A '#' line inside a
@@ -571,7 +585,7 @@ _TOKEN_RULES: Dict[str, _TokenRules] = {
        for ext in ("yaml", "yml")},
     "toml": _TokenRules(line_comments=("#",), block_comments=(), quotes=('"""', "'''", '"', "'"), newlines="always"),
     **{ext: _TokenRules(line_comments=("#", "//"), newlines="always") for ext in ("tf", "tfvars", "hcl")},
-    "sql": _TokenRules(line_comments=("--",)),
+    "sql": _TokenRules(line_comments=("--",), multiline_quotes=True),
     # Make: a recipe line must start with a tab, and recipes are shell.
     "make": _TokenRules(line_comments=("#",), block_comments=(), newlines="always", spaces=True, indentation=True),
     # Dockerfile: '#' is a comment only at the start of a line; `RUN echo #x`
@@ -597,6 +611,8 @@ def _token_scanner(rules: _TokenRules) -> "re.Pattern[str]":
         # `|` or `>` ending a line, and every line indented under it.
         parts.append(r"(?P<scalar>(?<=[ \t])[|>][-+0-9]*[ \t]*(?:#[^\n]*)?(?:\n[ \t]*(?=\n))*"
                      r"\n(?P<indent>[ \t]+)[^\n]*(?:\n(?:[ \t]*\n)*(?P=indent)[^\n]*)*)")
+    for pattern in rules.raw_strings:
+        parts.append(rf"(?P<str{len(parts)}>{pattern})")
     for open_, close in rules.block_comments:
         parts.append(rf"(?P<block{len(parts)}>{re.escape(open_)}.*?{re.escape(close)})")
     for marker in rules.line_comments:
@@ -608,7 +624,7 @@ def _token_scanner(rules: _TokenRules) -> "re.Pattern[str]":
         q = re.escape(quote)
         if len(quote) == 3:
             parts.append(rf"(?P<str{len(parts)}>{q}.*?{q})")
-        elif quote == "`":
+        elif quote == "`" or rules.multiline_quotes:
             parts.append(rf"(?P<str{len(parts)}>{q}(?:\\.|[^\\{q}])*{q})")
         else:
             parts.append(rf"(?P<str{len(parts)}>{q}(?:\\.|[^\\{q}\n])*{q})")

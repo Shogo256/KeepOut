@@ -777,6 +777,30 @@ def test_the_fallback_hash_still_ignores_comments_and_formatting(original: str, 
     assert compute_ast_hash(original, lang) == compute_ast_hash(modified, lang)
 
 
+
+@pytest.mark.parametrize(
+    "original, modified, lang",
+    [
+        ('auto s = R"(\nline // a\n)";\n', 'auto s = R"(\nline // b\n)";\n', "cpp"),
+        ('auto s = u8R"x(\nq )" // a\n)x";\n', 'auto s = u8R"x(\nq )" // b\n)x";\n', "hpp"),
+        ('String q = """\n    SELECT 1 // a\n    """;\n', 'String q = """\n    SELECT 1 // b\n    """;\n', "java"),
+        ('var s = @"\nC:\\x // a\n";\n', 'var s = @"\nC:\\x // b\n";\n', "cs"),
+        ('let s = r#"\nx // a\n"#;\n', 'let s = r#"\nx // b\n"#;\n', "rs"),
+        ("python -c '\nimport os\n# a\n'\n", "python -c '\nimport os\n# b\n'\n", "sh"),
+        ("SELECT 'x\n-- a\n';\n", "SELECT 'x\n-- b\n';\n", "sql"),
+    ],
+    ids=["cpp-raw", "cpp-raw-delimiter", "java-text-block", "cs-verbatim", "rust-raw", "sh-quote", "sql-string"],
+)
+def test_strings_that_span_lines_are_strings(original: str, modified: str, lang: str):
+    """The token rules knew one-line quotes only. Inside a string that spans
+    lines -- a C++ raw string, a Java text block, a C# verbatim string, a
+    Rust raw string, a shell or SQL quote -- a `//`, `#` or `--` line was
+    dropped as a comment, and a change to it passed."""
+    from keepout.core import _token_fallback_digest
+    assert _token_fallback_digest(original, lang) != _token_fallback_digest(modified, lang)
+    commented = original.rstrip("\n") + {"sh": "  # note", "sql": " -- note"}.get(lang, " // note") + "\n"
+    assert _token_fallback_digest(original, lang) == _token_fallback_digest(commented, lang)
+
 # =====================================================================
 # 10. Directives, unlocking and lock identity
 # =====================================================================
