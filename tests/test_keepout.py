@@ -168,6 +168,31 @@ def test_a_function_the_engine_cannot_call_is_not_a_pass():
     assert "Shape" in result.message
 
 
+def test_an_annotation_naming_an_undefined_class_does_not_end_the_comparison():
+    """Python 3.14 evaluates annotations lazily, so `acct: Account` with no
+    Account in the region runs, and reading the signature raises NameError.
+    That ended the whole comparison as "the test process failed", and the
+    region's other functions were never called. Before 3.14 the region does
+    not run at all, which is reported as such."""
+    region = (
+        "def fee(acct: Account) -> int:\n    return 100\n"
+        "def tax(x: int) -> int:\n    return x * 10 // 100\n"
+    )
+    other_changed = property_based_test_equivalence(region, region.replace("x * 10 // 100", "x // 9"), lang="py")
+    fee_changed = property_based_test_equivalence(region, region.replace("return 100", "return 120"), lang="py")
+    for result in (other_changed, fee_changed):
+        assert not result.is_equivalent
+        assert "test process failed" not in result.message
+    if sys.version_info >= (3, 14):
+        assert other_changed.status_str == "pbt_fail"
+        assert other_changed.counterexample["function"] == "tax"
+        assert fee_changed.status_str == "pbt_unverifiable"
+        assert "`fee`" in fee_changed.message and "Account" in fee_changed.message
+    else:
+        assert fee_changed.status_str == "pbt_unverifiable"
+        assert "could not be run" in fee_changed.message
+
+
 def test_a_language_with_no_engine_is_not_a_pass():
     """There is no property-based engine for Rust or C. Returning a pass for
     them said the behaviour had been checked when nothing had run."""

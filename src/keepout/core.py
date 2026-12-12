@@ -1086,8 +1086,12 @@ def _compare_regions(
             plans[name] = (argument_sets(func_a, ns_a, literals, num_samples, seed), _single_positional(func_a))
         except NoStrategy as err:
             first_error[name] = f"no input generator for parameter {err}"
-        except (TypeError, ValueError) as err:
-            first_error[name] = f"its signature cannot be read: {err}"
+        except Exception as err:
+            # From 3.14 annotations are evaluated when the signature is read,
+            # so `acct: Account` with no Account in the region raises
+            # NameError here. Uncaught, it ended the comparison of every
+            # other function in the region.
+            first_error[name] = f"its signature cannot be read: {type(err).__name__}: {err}"
 
     returned = {name: 0 for name in names}
     compared = 0
