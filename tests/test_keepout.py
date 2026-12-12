@@ -227,6 +227,16 @@ def test_a_string_literal_that_looks_like_digits_does_not_end_the_comparison():
     assert "test process failed" not in result.message
 
 
+def test_a_cached_input_does_not_make_an_unreachable_function_verified():
+    """keepout.json can be edited. One planted input the original returns on
+    turned a function no generated call reaches from unverifiable into a
+    pass, though the change behind it was never compared."""
+    original = 'def f(x):\n    return x["k"] * 2\n'
+    modified = 'def f(x):\n    return x["k"] * 3 if x["k"] != 5 else 10\n'
+    result = property_based_test_equivalence(original, modified, lang="py", cached_counterexamples=[{"k": 5}])
+    assert result.status_str == "pbt_unverifiable"
+
+
 def test_a_language_with_no_engine_is_not_a_pass():
     """There is no property-based engine for Rust or C. Returning a pass for
     them said the behaviour had been checked when nothing had run."""

@@ -1113,8 +1113,14 @@ def _compare_regions(
                     continue
                 out_b = _call(func_b, _to_modified(args, ns_b), _to_modified(kwargs, ns_b), per_call_timeout)
                 compared += 1
+                # Only generated calls show the function was observed. A
+                # cached input is read from keepout.json, which can be
+                # edited: one planted input the original returns on made a
+                # function no generated call reaches pass instead of being
+                # reported unverifiable.
                 if out_a[0] == "returned":
-                    returned[name] += 1
+                    if phase == "generated":
+                        returned[name] += 1
                 elif name not in first_error:
                     first_error[name] = out_a[2]
                 if _same(out_a, out_b):
@@ -1202,14 +1208,18 @@ _CHILD_BOOTSTRAP = (
 
 
 def _stop_process_tree(proc: subprocess.Popen) -> None:
-    if proc.poll() is not None:
-        return
-    try:
-        if hasattr(os, "killpg"):
+    """Stops the child and everything the locked code started in its session.
+
+    The group is killed even when the child has already exited: returning
+    early then left processes the region had started (a module-level
+    Popen) running after the check.
+    """
+    if hasattr(os, "killpg"):
+        try:
             os.killpg(proc.pid, signal.SIGKILL)
-        else:
-            proc.kill()
-    except (ProcessLookupError, PermissionError):
+        except (ProcessLookupError, PermissionError):
+            pass
+    if proc.poll() is None:
         proc.kill()
     proc.wait()
 
