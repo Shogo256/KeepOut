@@ -193,6 +193,31 @@ def test_an_annotation_naming_an_undefined_class_does_not_end_the_comparison():
         assert "could not be run" in fee_changed.message
 
 
+@pytest.mark.parametrize("annotation, original, modified", [
+    ("list[int]", "sum(xs)", "sum(xs[:6])"),  # only lists longer than 6 differ
+    ("list[int]", "sum(xs)", "sum(xs) if len(xs) < 3 or xs[0] != 5 else 0"),  # a literal inside a list
+    ("dict[str, int]", "len(xs)", "min(len(xs), 3)"),
+    ("list[list[int]]", "sum(len(r) for r in xs)", "sum(len(r) for r in xs[:9])"),
+])
+def test_container_arguments_are_generated_beyond_the_fixed_shapes(annotation, original, modified):
+    """The random part of the run only re-drew the 8 fixed container shapes,
+    none longer than 6 and none holding a literal from the code, so a
+    function of a list was compared on 8 calls and these changes passed."""
+    head = f"def f(xs: {annotation}) -> int:\n    return "
+    result = property_based_test_equivalence(head + original, head + modified, lang="py")
+    assert result.status_str == "pbt_fail"
+
+
+def test_an_equivalent_rewrite_of_a_list_function_passes_on_every_sample():
+    result = property_based_test_equivalence(
+        "def f(xs: list[int]) -> int:\n    return sum(xs)\n",
+        "def f(xs: list[int]) -> int:\n    total = 0\n    for v in xs:\n        total += v\n    return total\n",
+        lang="py",
+    )
+    assert result.status_str == "pbt_pass"
+    assert "on 10000 reproducible calls" in result.message
+
+
 def test_a_language_with_no_engine_is_not_a_pass():
     """There is no property-based engine for Rust or C. Returning a pass for
     them said the behaviour had been checked when nothing had run."""

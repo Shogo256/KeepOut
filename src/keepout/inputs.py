@@ -193,10 +193,25 @@ def pool_for(annotation: Any, lit: Literals) -> List[Any]:
     raise NoStrategy(getattr(annotation, "__name__", repr(annotation)))
 
 
-def _random_value(annotation: Any, pool: List[Any], rng: random.Random) -> Any:
-    """A value outside the fixed pool, for the random part of the run."""
+_LIST_ORIGINS = (list, collections.abc.Sequence, collections.abc.MutableSequence,
+                 collections.abc.Iterable, collections.abc.Collection)
+_SET_ORIGINS = (set, frozenset, collections.abc.Set, collections.abc.MutableSet)
+_DICT_ORIGINS = (dict, collections.abc.Mapping, collections.abc.MutableMapping)
+RANDOM_CONTAINER_LENGTH = 12  # longest random container at the top level
+
+
+def _random_value(annotation: Any, pool: List[Any], rng: random.Random, pool_of, depth: int = 0) -> Any:
+    """A value outside the fixed pool, for the random part of the run.
+
+    Containers are built here, of random length, from values of their
+    element type -- the literals the code mentions included. Taken from the
+    fixed pool alone, a list parameter had the 8 shapes _containers makes,
+    none longer than 6 and none holding a literal, so a function of a list
+    was compared on 8 calls and `sum(xs)` -> `sum(xs[:6])` passed.
+    """
     if rng.random() < 0.5:
         return rng.choice(pool)
+    annotation = getattr(annotation, "__supertype__", annotation)  # NewType
     if annotation is inspect.Parameter.empty or annotation in (int, typing.Any, object):
         return rng.randint(-10**9, 10**9)
     if annotation is float:
@@ -204,6 +219,36 @@ def _random_value(annotation: Any, pool: List[Any], rng: random.Random) -> Any:
     if annotation is str:
         alphabet = "abcXYZ019 -_.,/あ日"
         return "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 12)))
+
+    def one(t: Any) -> Any:
+        return _random_value(t, pool_of(t), rng, pool_of, depth + 1)
+
+    def many(t: Any) -> List[Any]:
+        longest = RANDOM_CONTAINER_LENGTH if depth == 0 else 3
+        return [one(t) for _ in range(rng.randint(0, longest))]
+
+    origin, args = typing.get_origin(annotation), typing.get_args(annotation)
+    if origin in (typing.Union, getattr(types, "UnionType", typing.Union)):
+        return one(rng.choice(args))
+    if annotation is list or origin in _LIST_ORIGINS:
+        return many(args[0] if args else int)
+    if annotation in (set, frozenset) or origin in _SET_ORIGINS:
+        make = frozenset if frozenset in (annotation, origin) else set
+        try:
+            return make(many(args[0] if args else int))
+        except TypeError:  # unhashable elements
+            return rng.choice(pool)
+    if annotation is tuple or origin is tuple:
+        if args and not (len(args) == 2 and args[1] is Ellipsis):
+            return tuple(one(t) for t in args)
+        return tuple(many(args[0] if args else int))
+    if annotation is dict or origin in _DICT_ORIGINS:
+        key_type = args[0] if args else str
+        value_type = args[1] if len(args) > 1 else int
+        try:
+            return {one(key_type): one(value_type) for _ in range(len(many(int)))}
+        except TypeError:  # unhashable keys
+            return rng.choice(pool)
     return rng.choice(pool)
 
 
@@ -254,10 +299,18 @@ def argument_sets(func, globalns: Dict[str, Any], lit: Literals, num_samples: in
             add([pool[j % len(pool)] for _, _, _, pool in params])
     # Then seeded random combinations.
     rng = random.Random(seed)
+    pools: Dict[str, List[Any]] = {}
+
+    def pool_of(annotation: Any) -> List[Any]:
+        key = repr(annotation)
+        if key not in pools:
+            pools[key] = pool_for(annotation, lit)
+        return pools[key]
+
     attempts = 0
     while len(calls) < num_samples and attempts < num_samples * 4:
         attempts += 1
-        add([_random_value(annotation, pool, rng) for _, annotation, _, pool in params])
+        add([_random_value(annotation, pool, rng, pool_of) for _, annotation, _, pool in params])
     return list(calls.values())
 
 
