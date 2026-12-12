@@ -218,6 +218,15 @@ def test_an_equivalent_rewrite_of_a_list_function_passes_on_every_sample():
     assert "on 10000 reproducible calls" in result.message
 
 
+def test_a_string_literal_that_looks_like_digits_does_not_end_the_comparison():
+    """"²".isdigit() is True and int("²") raises, so mining this literal
+    ended the comparison as "the test process failed"."""
+    head = 'def f(x: int) -> int:\n    return x if x != "²" else 0\n'
+    result = property_based_test_equivalence(head, head.replace("return x if", "return x + 1 if"), lang="py")
+    assert result.status_str == "pbt_fail"
+    assert "test process failed" not in result.message
+
+
 def test_a_language_with_no_engine_is_not_a_pass():
     """There is no property-based engine for Rust or C. Returning a pass for
     them said the behaviour had been checked when nothing had run."""

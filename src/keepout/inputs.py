@@ -71,7 +71,13 @@ def mine_literals(trees: List[ast.AST]) -> Literals:
             elif isinstance(value, str) and len(value) <= 200:
                 found.strs.append(value)
                 if value.strip().lstrip("+-").isdigit() and len(value.strip()) <= 30:
-                    found.ints.append(int(value))
+                    # isdigit() accepts "²" and lstrip lets "+-5" through,
+                    # and int() rejects both. Uncaught, one such literal
+                    # ended the comparison of every function in the region.
+                    try:
+                        found.ints.append(int(value))
+                    except ValueError:
+                        pass
             elif isinstance(value, bytes) and len(value) <= 200:
                 found.bytes_.append(value)
     return found
