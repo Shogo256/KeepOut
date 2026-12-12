@@ -237,6 +237,20 @@ def test_a_cached_input_does_not_make_an_unreachable_function_verified():
     assert result.status_str == "pbt_unverifiable"
 
 
+@pytest.mark.skipif(not hasattr(os, "killpg") or shutil.which("sleep") is None, reason="needs POSIX process groups")
+def test_processes_the_region_starts_do_not_outlive_the_check():
+    """The process group was killed only when the child was still running,
+    so a Popen at module level kept running after a normal check."""
+    marker = "47.125"
+    region = f'import subprocess\nsubprocess.Popen(["sleep", "{marker}"])\ndef f(x):\n    return x\n'
+    result = property_based_test_equivalence(region, region.replace("return x", "return x + 0"), lang="py")
+    assert result.status_str == "pbt_pass"
+    left = subprocess.run(["pgrep", "-f", f"sleep {marker}"], capture_output=True, text=True).stdout.split()
+    for pid in left:
+        os.kill(int(pid), 9)
+    assert left == []
+
+
 def test_a_language_with_no_engine_is_not_a_pass():
     """There is no property-based engine for Rust or C. Returning a pass for
     them said the behaviour had been checked when nothing had run."""
