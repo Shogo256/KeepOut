@@ -61,10 +61,10 @@ KeepOut features **Smart Syntax Locking** (AST structural hash with alpha-renami
 
 ```bash
 # Install a release (Python 3.10+)
-pip install https://github.com/Shogo256/KeepOut/releases/download/v0.5.0/keepout-0.5.0-py3-none-any.whl
+pip install https://github.com/Shogo256/KeepOut/releases/download/v0.6.0/keepout-0.6.0-py3-none-any.whl
 
 # or from the tag
-pip install "git+https://github.com/Shogo256/KeepOut@v0.5.0"
+pip install "git+https://github.com/Shogo256/KeepOut@v0.6.0"
 ```
 
 Do not `pip install keepout`: that name on PyPI belongs to an unrelated project. `check --base`, `check --staged` and the pre-commit hook also need `git`.
@@ -157,7 +157,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install "git+https://github.com/Shogo256/KeepOut@v0.5.0"
+      - run: pip install "git+https://github.com/Shogo256/KeepOut@v0.6.0"
       - run: keepout check --base "origin/${{ github.base_ref }}" --no-unlock
 ```
 
