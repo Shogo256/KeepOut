@@ -202,9 +202,13 @@ def _parser(grammar: str):
             import tree_sitter_typescript as module
             language = module.language_tsx() if grammar == "tsx" else module.language_typescript()
     except ImportError as err:
+        # Not `pip install keepout`: that name on PyPI is an unrelated
+        # project, and following the old advice installed it.
+        from keepout import __version__
+        release = f"https://github.com/Shogo256/KeepOut/releases/download/v{__version__}/keepout-{__version__}-py3-none-any.whl"
         raise TreeSitterUnavailable(
             f"keepout needs tree-sitter and its {grammar} grammar to compare this region ({err}). "
-            f"Install keepout with its dependencies (pip install keepout from the release)."
+            f"Reinstall keepout with its dependencies: pip install {release}"
         ) from err
     return tree_sitter.Parser(tree_sitter.Language(language))
 

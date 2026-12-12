@@ -1440,6 +1440,9 @@ def test_without_tree_sitter_the_check_stops_with_a_reason(tmp_path: Path, monke
         result = CliRunner().invoke(cli, ["init", str(tmp_path)])
         assert result.exit_code != 0
         assert "tree-sitter" in result.output
+        # `pip install keepout` installs an unrelated PyPI project.
+        assert "pip install keepout " not in result.output
+        assert "releases/download/v" in result.output
         assert not (tmp_path / DEFAULT_DB_NAME).exists()
     finally:
         tsast._parser.cache_clear()
